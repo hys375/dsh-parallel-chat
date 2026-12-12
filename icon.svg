@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="Parallel chat">
+  <defs>
+    <linearGradient id="pc-front" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6f8dff"/>
+      <stop offset="1" stop-color="#3f5bf5"/>
+    </linearGradient>
+    <linearGradient id="pc-back" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a9baff"/>
+      <stop offset="1" stop-color="#7f96fb"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="10" width="46" height="36" rx="9" fill="url(#pc-back)"/>
+  <rect x="38" y="20" width="46" height="38" rx="9" fill="url(#pc-front)"/>
+  <rect x="20" y="44" width="44" height="40" rx="9" fill="#ffffff" stroke="#3f5bf5" stroke-width="3.5"/>
+  <path d="M30 62h24M30 72h16" stroke="#3f5bf5" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M52 26h20M52 36h13" stroke="#ffffff" stroke-opacity="0.92" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="76" cy="70" r="9" fill="#16b364"/>
+  <path d="M72 70l3 3 5.5-6" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

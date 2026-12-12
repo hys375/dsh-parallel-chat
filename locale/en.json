@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Parallel chat",
+    "description": "Fork the current conversation into independent child sessions that inherit its context, then run them in parallel inside draggable floating windows and a compare layout. Every child keeps its own history, stream, and stop button, and nothing is written back to the parent conversation.",
+    "detail": "docs/DETAIL.md"
+  }
+}

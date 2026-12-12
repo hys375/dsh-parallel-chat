@@ -1,0 +1,3 @@
+- insert:
+    - id: parallel-chat
+      name: 'dsh-parallel-chat'

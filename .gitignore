@@ -1,0 +1,18 @@
+# Build output of the smoke harness
+.tmp/
+.tmp-smoke.log
+test-out.txt
+
+# Package manager
+node_modules/
+pnpm-lock.yaml
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Client bundle is committed on purpose: it is what the Client module loads,
+# and users install the repo without running a build step. Do not ignore client.js.
