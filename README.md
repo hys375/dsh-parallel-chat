@@ -49,6 +49,8 @@ node build.mjs        # rebuilds client.js from src/client/*.js
 ```
 
 `client.js` is the only runtime artifact; `src/` and `build.mjs` are shipped for maintainers.
+The browser module id inside `client.js` is taken from `package.json` → `name` (DSH resolves the
+manifest package name as the module id), so renaming the package only needs a rebuild.
 
 ### Requirements
 
