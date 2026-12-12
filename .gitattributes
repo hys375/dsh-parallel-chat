@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+# Client bundle is loaded by the browser: keep LF so diffs stay readable.
+client.js text eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
