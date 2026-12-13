@@ -1,5 +1,7 @@
 # Parallel Chat (并行对话)
 
+English | [中文](README.zh-CN.md)
+
 A DeepSeek Harness client plugin that turns one conversation into a **workbench of parallel
 conversations**. Every child chat is a real, independent DSH session — forked from the
 conversation you are looking at, launched in its own floating window, streaming on its own.

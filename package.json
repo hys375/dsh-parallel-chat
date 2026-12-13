@@ -41,7 +41,8 @@
     "docs",
     "icon.svg",
     "build.mjs",
-    "src"
+    "src",
+    "README.zh-CN.md"
   ],
   "dsh": {
     "bundle": {
