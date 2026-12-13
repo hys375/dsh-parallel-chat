@@ -23,7 +23,7 @@ conversation you are looking at, launched in its own floating window, streaming 
 The Client bundle (`client.js`) is committed, so a clone needs no build step:
 
 ```
-dsh plugin --profile desktop add "github:<your-user>/dsh-parallel-chat"
+dsh plugin --profile desktop add "github:hys375/dsh-parallel-chat"
 ```
 
 or, with the repo already cloned:

@@ -17,12 +17,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CHANGE_ME/dsh-parallel-chat.git"
+    "url": "git+https://github.com/hys375/dsh-parallel-chat.git"
   },
   "bugs": {
-    "url": "https://github.com/CHANGE_ME/dsh-parallel-chat/issues"
+    "url": "https://github.com/hys375/dsh-parallel-chat/issues"
   },
-  "homepage": "https://github.com/CHANGE_ME/dsh-parallel-chat#readme",
+  "homepage": "https://github.com/hys375/dsh-parallel-chat#readme",
   "scripts": {
     "build": "node build.mjs",
     "test": "node test/smoke.mjs"
@@ -39,7 +39,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "build.mjs",
+    "src"
   ],
   "dsh": {
     "bundle": {
