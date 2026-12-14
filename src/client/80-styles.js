@@ -662,6 +662,20 @@ const PC_CSS = String.raw`
   overflow: hidden;
 }
 
+/* DSH's own per-message "branch into a new conversation" button is useless inside a
+   parallel window (it would fork a fork); remove only that button, only here.
+   Labels are DSH's localized message.branch strings. */
+.pc-window-content.is-embedded button[aria-label="在新对话中分支"],
+.pc-window-content.is-embedded button[aria-label="Branch into a new conversation"],
+.pc-window-content.is-embedded button[aria-label="新しい会話に分岐"],
+.pc-window-content.is-embedded button[aria-label="Pasar a una nueva conversación"],
+.pc-window-content.is-embedded button[aria-label="Lancez-vous dans une nouvelle conversation"],
+.pc-window-content.is-embedded button[aria-label="Verzweigen Sie in ein neues Gespräch"],
+.pc-window-content.is-embedded button[aria-label="Перейти к новому разговору"],
+.pc-window-content.is-embedded button[aria-label="Ramifique para uma nova conversa"] {
+  display: none !important;
+}
+
 .pc-embed {
   display: flex;
   flex-direction: column;

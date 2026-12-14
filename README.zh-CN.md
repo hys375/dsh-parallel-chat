@@ -168,6 +168,7 @@ parallel-chat/
 - **删除会话** —— DSH 没有客户端删除 API，所以“删除”实现为归档：停止对话、归档会话（离开 DSH 的各种列表）、永久移除工作台记录。它不会悄悄回来；只有 DSH 的归档区（如果启用）能恢复记录，插件做不到。
 - **逐窗口模型切换** —— DSH 只对被保留且已发布的会话暴露 `modelDirectories.directoryFor(id).select()`。故意留作后续：内嵌的输入框本来就显示该会话的模型标签，窗口内切换属于外观层面的工作。
 - **按任意历史消息分叉** —— v1 使用 DSH 默认的分叉边界（当前记录的末尾）。逐条消息的“从这里分叉”菜单是下一步，需要消息的 `atSeq`；fork API 已经接受 `atSeq`。
+- **并行窗口里的逐消息分支** —— DSH 自带的“在新对话中分支”按钮在并行窗口（内嵌会话）里已隐藏，因为在那里分叉一个分叉没有意义；主对话不受影响。
 - **Markdown 扩展** —— 只影响精简的兜底渲染器（官方渲染走内嵌 Conversation）：它覆盖常用子集，没有语法高亮，也不支持原始 HTML。
 - **输入框里的附件预览** —— 待发附件显示为可移除的 chip；上传前的图片缩略图不绘制（文件进入记录后会内联渲染）。
 - **批量操作与拖拽吸附平铺** —— 计划在第三阶段。
@@ -186,7 +187,7 @@ npm init -y && npm i react@18 react-dom@18 jsdom
 cd - && node test/smoke.mjs
 ```
 
-结果：**221/221 项检查通过**（内嵌场景现在跑完整条 slot 链：surface → `parallel.chat.conversation` → `conversation.content` factory → `conversation.session` View，并断言 `origin: 'side'` 分叉与 `conversation` retain facet）。
+结果：**223/223 项检查通过**（内嵌场景现在跑完整条 slot 链：surface → `parallel.chat.conversation` → `conversation.content` factory → `conversation.session` View，并断言 `origin: 'side'` 分叉与 `conversation` retain facet）。
 
 ## 许可证
 

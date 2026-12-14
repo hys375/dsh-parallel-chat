@@ -299,6 +299,9 @@ only; archiving retries with `stopActivity` when DSH reports running work.
 - **Fork at an arbitrary historical message** — v1 uses DSH's default fork boundary (end of the
   current transcript). The per-message “branch from here” menu is the next step and needs the
   message `atSeq`; the fork API already accepts `atSeq`.
+- **Per-message branch inside parallel windows** — DSH's own “branch into a new conversation” button
+  on every message is hidden inside the embedded parallel windows (forking a fork is not offered
+  there); the main chat keeps it.
 - **Markdown extensions** — only the compact fallback renderer is affected (official rendering is the
   embedded Conversation): it covers the common subset, without syntax highlighting or raw HTML.
 - **Attachment previews in the composer** — pending attachments show as removable chips; image
@@ -327,7 +330,7 @@ npm init -y && npm i react@18 react-dom@18 jsdom
 cd - && node test/smoke.mjs
 ```
 
-Result: **221/221 checks pass** (the embed scenario drives the full slot chain: surface →
+Result: **223/223 checks pass** (the embed scenario drives the full slot chain: surface →
 `parallel.chat.conversation` → `conversation.content` factory → `conversation.session` View, and
 asserts the `origin: 'side'` fork plus the `conversation` retain facet).
 
