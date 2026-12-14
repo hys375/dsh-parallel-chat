@@ -662,17 +662,12 @@ const PC_CSS = String.raw`
   overflow: hidden;
 }
 
-/* DSH's own per-message "branch into a new conversation" button is useless inside a
-   parallel window (it would fork a fork); remove only that button, only here.
-   Labels are DSH's localized message.branch strings. */
-.pc-window-content.is-embedded button[aria-label="在新对话中分支"],
-.pc-window-content.is-embedded button[aria-label="Branch into a new conversation"],
-.pc-window-content.is-embedded button[aria-label="新しい会話に分岐"],
-.pc-window-content.is-embedded button[aria-label="Pasar a una nueva conversación"],
-.pc-window-content.is-embedded button[aria-label="Lancez-vous dans une nouvelle conversation"],
-.pc-window-content.is-embedded button[aria-label="Verzweigen Sie in ein neues Gespräch"],
-.pc-window-content.is-embedded button[aria-label="Перейти к новому разговору"],
-.pc-window-content.is-embedded button[aria-label="Ramifique para uma nova conversa"] {
+/* dsh-better-sidebar puts three side-chat controls on the composer of every official
+   side conversation: new, a sibling selector (branch glyph) and save. Our windows are
+   side conversations, and the sibling selector duplicates the dock tabs / panel list,
+   so hide only that glyph inside parallel windows. The attribute is better-sidebar's
+   own stable marker (data-better-sidechat-quick-switch on its selector button). */
+.pc-window-content.is-embedded [data-better-sidechat-quick-switch] {
   display: none !important;
 }
 

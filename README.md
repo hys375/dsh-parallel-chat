@@ -299,9 +299,10 @@ only; archiving retries with `stopActivity` when DSH reports running work.
 - **Fork at an arbitrary historical message** — v1 uses DSH's default fork boundary (end of the
   current transcript). The per-message “branch from here” menu is the next step and needs the
   message `atSeq`; the fork API already accepts `atSeq`.
-- **Per-message branch inside parallel windows** — DSH's own “branch into a new conversation” button
-  on every message is hidden inside the embedded parallel windows (forking a fork is not offered
-  there); the main chat keeps it.
+- **Better-sidebar side-chat selector glyph inside parallel windows** — `dsh-better-sidebar` adds a
+  branch-glyph sibling selector (next to new/save) to the composer of official side conversations.
+  Inside parallel windows that selector glyph is hidden — the dock tabs and the panel list already
+  switch between children; the main conversation is untouched.
 - **Markdown extensions** — only the compact fallback renderer is affected (official rendering is the
   embedded Conversation): it covers the common subset, without syntax highlighting or raw HTML.
 - **Attachment previews in the composer** — pending attachments show as removable chips; image
