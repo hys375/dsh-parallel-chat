@@ -8,6 +8,19 @@
 const PC_STORAGE_KEY = 'dsh-parallel-chat:state:v1'
 const PC_MAX_CHILDREN = 40
 
+/** Optimistic child ids: in memory only, until the host fork RPC returns a real session id. */
+const PC_PENDING_PREFIX = 'pc-pending:'
+let pcPendingSeq = 0
+
+function pcIsPendingId(id) {
+  return String(id || '').startsWith(PC_PENDING_PREFIX)
+}
+
+function pcNewPendingId() {
+  pcPendingSeq += 1
+  return PC_PENDING_PREFIX + pcPendingSeq + '-' + Date.now()
+}
+
 function pcEmptyState() {
   return {
     /** Registered parallel conversations: { id, parentId, title, createdAt }. */
@@ -106,13 +119,20 @@ function pcSetPending(sessionId, list) {
 function pcPersist() {
   if (typeof window === 'undefined' || !window.localStorage) return
   try {
+    /* Optimistic children are transient: a reload mid-fork must not resurrect them. */
+    const children = pcState.children.filter(child => !pcIsPendingId(child.id) && child.pending !== true)
+    const windows = {}
+    for (const child of children) {
+      if (pcState.windows[child.id]) windows[child.id] = pcState.windows[child.id]
+    }
+    const order = pcState.order.filter(id => Boolean(windows[id]))
     const payload = {
       version: 1,
-      children: pcState.children,
-      windows: pcState.windows,
-      order: pcState.order,
-      hidden: Object.keys(pcState.hidden || {}),
-      dockActiveId: pcState.dockActiveId || null,
+      children,
+      windows,
+      order,
+      hidden: Object.keys(pcState.hidden || {}).filter(id => Boolean(windows[id])),
+      dockActiveId: windows[pcState.dockActiveId] ? pcState.dockActiveId : null,
       panelOpen: pcState.panelOpen,
       layout: pcState.layout,
     }
@@ -179,6 +199,7 @@ function pcRestore() {
   const children = []
   for (const item of Array.isArray(data.children) ? data.children : []) {
     if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue
+    if (pcIsPendingId(item.id) || item.pending === true) continue
     seen.add(item.id)
     children.push({
       id: item.id,
@@ -261,6 +282,7 @@ function pcAddChild(input) {
     autoTitle: input.autoTitle !== false,
     inheritUsers: typeof input.inheritUsers === 'number' ? input.inheritUsers : 0,
     createdAt: typeof input.createdAt === 'number' ? input.createdAt : Date.now(),
+    pending: input.pending === true,
   }
   const windows = { ...pcState.windows }
   windows[child.id] = { ...pcDefaultWindow(pcState.children.length), z: pcState.z + 1 }
@@ -289,6 +311,39 @@ function pcRemoveChild(id) {
     hidden,
     dockActiveId: pcState.dockActiveId === id ? null : pcState.dockActiveId,
   })
+}
+
+/**
+ * Swap an optimistic pending window for the real session id returned by the host fork.
+ * Everything the user already did to the window (position, dock, focus order) carries over.
+ */
+function pcReplaceChildId(oldId, newId) {
+  const oldKey = String(oldId || '')
+  const newKey = String(newId || '')
+  if (!oldKey || !newKey || oldKey === newKey) return false
+  if (!pcState.children.some(child => child.id === oldKey)) return false
+  const children = pcState.children.map(child =>
+    child.id === oldKey ? { ...child, id: newKey, pending: false, warming: true } : child,
+  )
+  const windows = { ...pcState.windows }
+  if (windows[oldKey]) {
+    windows[newKey] = { ...windows[oldKey] }
+    delete windows[oldKey]
+  }
+  const order = pcState.order.map(id => (id === oldKey ? newKey : id))
+  const pending = { ...pcState.pending }
+  if (pending[oldKey]) {
+    pending[newKey] = pending[oldKey]
+    delete pending[oldKey]
+  }
+  pcSet({
+    children,
+    windows,
+    order,
+    pending,
+    dockActiveId: pcState.dockActiveId === oldKey ? newKey : pcState.dockActiveId,
+  })
+  return true
 }
 
 function pcSetActiveSession(sessionId) {

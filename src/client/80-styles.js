@@ -1574,4 +1574,66 @@ button.pc-panel-item-title:hover {
   content-visibility: auto;
   contain-intrinsic-size: 480px 320px;
 }
+
+/* Optimistic pending window: shown in the same frame as the click, while the host forks. */
+.pc-pending {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pc-pending-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  border-bottom: 1px solid var(--dsw-alias-border-tertiary);
+  flex: none;
+}
+
+.pc-pending-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pc-pending-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pc-pending-pulse 1.1s ease-in-out infinite;
+}
+
+.pc-pending-dots span:nth-child(2) {
+  animation-delay: .18s;
+}
+
+.pc-pending-dots span:nth-child(3) {
+  animation-delay: .36s;
+}
+
+@keyframes pc-pending-pulse {
+  0%, 80%, 100% {
+    opacity: .25;
+    transform: scale(.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pc-pending-transcript {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  opacity: .72;
+}
 `

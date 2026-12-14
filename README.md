@@ -120,6 +120,13 @@ list without stopping a running chat first; both leave the workbench for good.
 Layout buttons: **Free** (drag anywhere), **Tile** (grid), **Columns** (side by side), **Reset**
 (default geometry). Windows restore after a reload; a window you closed stays closed.
 
+Opening a parallel chat is optimistic: the window — showing the parent's transcript as a preview
+behind a “preparing…” note — appears in the same frame as the click while DSH forks the session
+in the background. When the fork resolves the placeholder is swapped for the real child window
+(its position, dock state and focus order carry over) instead of leaving a blank window first; if
+the fork fails the placeholder disappears and a toast explains why. Placeholders are never
+retained, never persisted, and never receive a prompt.
+
 ---
 
 ## Architecture
@@ -178,10 +185,16 @@ plugin's own compact renderer when a host does not expose those props.
 
 **No Host code, no new services, no new event types.** The plugin consumes:
 
-- `ctx.sessions.fork({ sessionId })` — native fork (DSH picks the newest completed-turn prefix, so
-  the child inherits the parent's context without touching it);
-- `ctx.sessions.retain(id, { source: 'controllerOperation' })` — owns one client reference per
-  child; `binding.session.prompt/cancel/rename` drive it; `release()` on removal/unload;
+- `ctx.sessions.fork({ sessionId, origin: 'side' })` — native fork (DSH picks the newest
+  completed-turn prefix, so the child inherits the parent's context without touching it). DSH 0.3
+  records a `side` conversation as the source session's child and keeps it out of the session
+  list, so the fork stays a parallel chat instead of appearing as a loose session; older hosts
+  ignore the extra field and the plugin still hides its children with a scoped stylesheet;
+- `ctx.sessions.retain(id, { source: 'controllerOperation', facets: { conversation: true } })` —
+  owns one client reference per child. DSH 0.3 only builds the `conversation` projection (and the
+  `chat` target behind it) for references that retain that facet; without it the embedded body
+  reads as an empty transcript. `binding.session.prompt/cancel/rename` drive it;
+  `release()` on removal/unload;
 - `ctx.uiConversation.binding(id).target('chat')` — the same assembled chat projection the main
   chat renders (tool calls become chips, partial output renders as a streaming bubble); if the
   projection is not populated yet the plugin folds the session event window instead;
@@ -314,7 +327,9 @@ npm init -y && npm i react@18 react-dom@18 jsdom
 cd - && node test/smoke.mjs
 ```
 
-Result: **203/203 checks pass**.
+Result: **221/221 checks pass** (the embed scenario drives the full slot chain: surface →
+`parallel.chat.conversation` → `conversation.content` factory → `conversation.session` View, and
+asserts the `origin: 'side'` fork plus the `conversation` retain facet).
 
 ## License
 

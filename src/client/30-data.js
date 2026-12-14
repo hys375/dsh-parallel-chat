@@ -52,6 +52,8 @@ function pcUseBinding(sessionId) {
   const [state, setState] = React.useState(snapshotOf)
   React.useEffect(() => {
     let cancelled = false
+    /* Optimistic placeholder ids are not sessions yet: never ask DSH to retain them. */
+    if (pcIsPendingId(key)) return () => { cancelled = true }
     const current = pcRetainedEntry(key)
     if (current && (current.binding || current.error)) {
       setState({ binding: current.binding, error: current.error, loading: false })

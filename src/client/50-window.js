@@ -252,6 +252,35 @@ function PcMessageList(props) {
   )
 }
 
+/**
+ * Shown while the host is still forking (or the fresh child is still loading its transcript).
+ * The parent's own chat target is already in memory, so this appears in the same frame as
+ * the click; the fork inherits exactly this history.
+ */
+function PcPendingBody(props) {
+  const sourceId = String(props.sourceId || '')
+  const chat = pcUseChat(sourceId)
+  const view = React.useMemo(() => pcMessagesFromChat(chat), [chat])
+  const recent = React.useMemo(() => view.messages.slice(-12), [view])
+  return h(
+    'div',
+    { className: 'pc-pending', role: 'status', 'aria-live': 'polite' },
+    h(
+      'div',
+      { className: 'pc-pending-note' },
+      h('span', { className: 'pc-pending-dots', 'aria-hidden': 'true' }, h('span', null), h('span', null), h('span', null)),
+      h('span', { className: 'pc-pending-label' }, pcText.preparing),
+    ),
+    recent.length
+      ? h(
+          'div',
+          { className: 'pc-pending-transcript', 'aria-hidden': 'true' },
+          h(PcMessageList, { messages: recent, sessionId: sourceId }),
+        )
+      : null,
+  )
+}
+
 function PcComposer(props) {
   const sessionId = props.sessionId
   const [draft, setDraft] = React.useState('')
@@ -403,7 +432,9 @@ function PcFloatingWindow(props) {
   const activeInPane = !docked || activeDockId === id
   const [dockRect, setDockRect] = React.useState(null)
   const embed = props.embed || null
-  const embeddable = pcEmbedAvailable(embed) && !bindingState.error && Boolean(pcSessionReference(id))
+  /* An optimistic pending id has no DSH session behind it yet (the fork RPC is in flight). */
+  const pendingChild = pcIsPendingId(id) || Boolean(child && child.pending === true)
+  const embeddable = pcEmbedAvailable(embed) && !bindingState.error && !pendingChild && Boolean(pcSessionReference(id))
 
   /* Docking measures the conversation pane, so the sidebar collapse and resizes follow. */
   React.useLayoutEffect(() => {
@@ -460,9 +491,24 @@ function PcFloatingWindow(props) {
   const streaming = messageState.streaming
   const agentError = session.lastAgentError
 
+  const transcriptReady = session.openState === 'open' && (messages.length > 0 || session.blank === true)
+  /* A freshly forked child shows the parent's transcript preview until its own copy is
+     readable, so the hand-off from the placeholder window has no empty flash. */
+  const warming = !pendingChild && child.warming === true && !transcriptReady && !bindingState.error
+  const showPending = pendingChild || warming
+  const warmingFlag = child.warming === true
   React.useEffect(() => {
-    pcMaybeAutoTitle(id, messages)
-  }, [messages])
+    if (!warmingFlag) return undefined
+    if (transcriptReady) {
+      pcUpdateChild(id, { warming: false })
+      return undefined
+    }
+    const timer = setTimeout(() => pcUpdateChild(id, { warming: false }), 8000)
+    return () => clearTimeout(timer)
+  }, [id, warmingFlag, transcriptReady])
+  React.useEffect(() => {
+    pcMaybeAutoTitle(id, messages, transcriptReady)
+  }, [messages, transcriptReady])
 
   function handlePointerDown(event) {
     if (docked) return
@@ -685,10 +731,12 @@ function PcFloatingWindow(props) {
         running
           ? h(PcIconButton, { icon: 'stop', label: pcText.actionStop, tone: 'danger', onClick: handleStop })
           : null,
-        child.parentId
+        !pendingChild && child.parentId
           ? h(PcIconButton, { icon: 'back', label: pcText.actionBackToParent, onClick: handleBackToParent })
           : null,
-        h(PcIconButton, { icon: 'external', label: pcText.actionExpand, onClick: handleExpand }),
+        !pendingChild
+          ? h(PcIconButton, { icon: 'external', label: pcText.actionExpand, onClick: handleExpand })
+          : null,
         h(PcIconButton, {
           icon: docked ? 'windowed' : 'maximize',
           label: docked ? pcText.actionUndock : pcText.actionDock,
@@ -739,7 +787,7 @@ function PcFloatingWindow(props) {
               ? h('p', { className: 'pc-error-line' }, `${pcText.statusError}: ${pcErrorMessage(agentError)}`)
               : null,
             actionError ? h('p', { className: 'pc-error-line' }, actionError) : null,
-            embeddable
+            embeddable && !showPending
               ? h(
                   'div',
                   { className: 'pc-embed' },
@@ -749,7 +797,9 @@ function PcFloatingWindow(props) {
                     embed.renderSlot(PC_EMBED_SLOT, {}),
                   ),
                 )
-              : h(
+              : showPending
+                ? h(PcPendingBody, { sourceId: child.parentId })
+                : h(
                   React.Fragment,
                   null,
                   h(PcMessageList, {

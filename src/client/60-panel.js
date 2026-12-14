@@ -66,9 +66,10 @@ function PcPanelItem(props) {
     return () => window.removeEventListener('click', close)
   }, [menu])
 
+  const transcriptReady = session.openState === 'open' && (messageState.messages.length > 0 || session.blank === true)
   React.useEffect(() => {
-    pcMaybeAutoTitle(child.id, messageState.messages)
-  }, [messageState.messages])
+    pcMaybeAutoTitle(child.id, messageState.messages, transcriptReady)
+  }, [messageState.messages, transcriptReady])
 
   const label = pcSessionLabel(child)
   const parentLabel = pcParentLabel(child)

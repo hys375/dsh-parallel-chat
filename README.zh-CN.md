@@ -4,7 +4,7 @@
 
 一个 DeepSeek Harness 客户端插件，把一段对话变成**并行对话工作台**。每个子对话都是一个真实、独立的 DSH 会话——从你正在看的那段对话分叉出来，跑在自己的浮动窗口里，各自流式输出。
 
-- 分叉用 DSH 原生的 `ctx.sessions.fork`，所以子会话开局就带着父会话完整可用的上下文，并在会话列表里有正常的会话记录；
+- 分叉用 DSH 原生的 `ctx.sessions.fork`，所以子会话开局就带着父会话完整可用的上下文；DSH 0.3 起子会话以 `origin: 'side'` 记录在父会话名下（保留原生标题与血缘），不再作为独立记录出现在会话列表里；
 - 子会话既不修改父会话，也看不到彼此——一个子会话的提问、停止、流式输出或失败，都影响不到另一个；
 - 窗口可拖动，并且能从**任意边或角**自由缩放（右下角的缩放手柄常驻作为提示，另外七个悬停时淡入；最小 300×200，始终留在屏幕内，尺寸会被记住）；可收起、可关闭；关窗只是隐藏，对话仍留在工作台和 DSH 里；
 - 布局、窗口尺寸和工作台列表在刷新页面后都会恢复。
@@ -77,6 +77,8 @@ node build.mjs        # 由 src/client/*.js 重新生成 client.js
 
 布局按钮：**自由**（随处拖动）、**平铺**（网格）、**并排**（左右排列）、**复位窗口**（默认几何）。刷新后窗口恢复；你关掉的窗口保持关闭。
 
+打开是乐观的：点下 **并行** 的那一帧就会出现窗口——先显示父对话的问答作为预览、背后盖一条“正在准备…”提示，DSH 在后台分叉出子会话；分叉完成后占位窗口换成真正的子窗口（窗口位置、停靠状态和焦点顺序原样保留），不会先给你一个空白窗口；分叉失败则撤掉占位窗口并用 toast 说明原因。占位窗口从不 retain、不写入 localStorage、也不能接收输入。
+
 ---
 
 ## 架构
@@ -121,8 +123,8 @@ parallel-chat/
 
 **没有 Host 代码、没有新服务、没有新事件类型。** 插件只消费：
 
-- `ctx.sessions.fork({ sessionId })` —— 原生分叉（DSH 取最新的“完整轮次”前缀，所以子会话继承父会话上下文而不动父会话）；
-- `ctx.sessions.retain(id, { source: 'controllerOperation' })` —— 每个子会话持有一个客户端引用；`binding.session.prompt/cancel/rename` 驱动它，移除或卸载时 `release()`；
+- `ctx.sessions.fork({ sessionId, origin: 'side' })` —— 原生分叉（DSH 取最新的“完整轮次”前缀，所以子会话继承父会话上下文而不动父会话）。DSH 0.3 起 `side` 会话记录为源会话的子对话并自动从会话列表隐藏，不再被当成游离会话；旧版宿主会忽略这个字段，插件仍用作用域限定的样式表隐藏子会话；
+- `ctx.sessions.retain(id, { source: 'controllerOperation', facets: { conversation: true } })` —— 每个子会话持有一个客户端引用。DSH 0.3 只为保留 `conversation` facet 的引用构建 `conversation` 投影（以及它背后的 `chat` target）；没有它内嵌对话区读出来是空的。`binding.session.prompt/cancel/rename` 驱动它，移除或卸载时 `release()`；
 - `ctx.uiConversation.binding(id).target('chat')` —— 与主对话渲染的是同一份组装好的 chat 投影（工具调用变成 chip，半截输出渲染成流式气泡）；如果投影还没填充，插件改用会话事件窗口自行折叠；
 - `ctx.uiWorkspace.openSession / archiveSession` —— “在主界面打开”与归档。
 
@@ -184,7 +186,7 @@ npm init -y && npm i react@18 react-dom@18 jsdom
 cd - && node test/smoke.mjs
 ```
 
-结果：**203/203 项检查通过**。
+结果：**221/221 项检查通过**（内嵌场景现在跑完整条 slot 链：surface → `parallel.chat.conversation` → `conversation.content` factory → `conversation.session` View，并断言 `origin: 'side'` 分叉与 `conversation` retain facet）。
 
 ## 许可证
 

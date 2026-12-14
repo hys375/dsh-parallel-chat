@@ -25,8 +25,14 @@ view, copy, regenerate, stop, rename, archive and remove.
   `@deepseek-ai/dsh-client-ui-subagent` uses for its sidebar chat. Message rendering, streaming,
   reasoning/tool groups, the composer with `/` commands, `@` references, attachments, model label and
   stop therefore behave exactly as in the main view, for any retained session.
-- Child sessions come from `ctx.sessions.fork`; one retained client reference per child backs the
-  `SessionProvider` and is released when the chat is removed or the plugin unloads.
+- Opening is optimistic: the window appears in the same frame as the click, showing the parent's
+  transcript as a preview behind a "preparing…" note, while DSH forks the session in the
+  background. The placeholder is then swapped for the real child window (no blank flash); a failed
+  fork removes the placeholder and shows a toast. Placeholders are never retained or persisted.
+- Child sessions come from `ctx.sessions.fork({ sessionId, origin: 'side' })`; DSH 0.3 records
+  them as the source conversation's side children (so the name and lineage stay native and the
+  session list no longer shows them as loose sessions). One retained client reference per child
+  backs the `SessionProvider` and is released when the chat is removed or the plugin unloads.
 - Floating windows can be dragged anywhere and resized freely from any of eight handles (edges and
   corners): the opposite side stays anchored, the minimum is 300×200, the frame never leaves the
   viewport, and every geometry change is persisted.

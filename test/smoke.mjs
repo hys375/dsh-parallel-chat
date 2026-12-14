@@ -192,6 +192,7 @@ function createHarness(options = {}) {
   const listState = observable({ ids: [sessionId], byId: Object.fromEntries(rows), phase: 'ready', projectionsBySession: {} })
 
   const forkCalls = []
+  const forkRequests = []
   const promptCalls = []
   const uploadCalls = []
   const cancelCalls = []
@@ -199,6 +200,7 @@ function createHarness(options = {}) {
   const archiveCalls = []
   const openCalls = []
   const retainSources = []
+  const retainOptionsSeen = []
   const readAttachmentCalls = []
   const snapshots = new Map()
   const eventSources = new Map()
@@ -207,6 +209,8 @@ function createHarness(options = {}) {
   let retainCount = 0
   let releaseCount = 0
   let promptDelayMs = 0
+  let forkDelayMs = 0
+  let forkFailNext = false
 
   function sessionObservable(id) {
     if (!snapshots.has(id)) snapshots.set(id, observable(sessionSnapshot(id)))
@@ -301,6 +305,12 @@ function createHarness(options = {}) {
     list: listState,
     fork: async request => {
       forkCalls.push(request.sessionId)
+      forkRequests.push({ ...request })
+      if (forkDelayMs > 0) await new Promise(done => setTimeout(done, forkDelayMs))
+      if (forkFailNext) {
+        forkFailNext = false
+        throw new Error('fork exploded')
+      }
       const id = `child-${forkCalls.length}`
       addRow(id, request.sessionId)
       /* The Host copies the source transcript into the fork: same chat projection. */
@@ -311,6 +321,7 @@ function createHarness(options = {}) {
       const id = String(target)
       retainCount += 1
       retainSources.push(retainOptions && retainOptions.source)
+      retainOptionsSeen.push(retainOptions ? { ...retainOptions, facets: retainOptions.facets ? { ...retainOptions.facets } : undefined } : null)
       sessionObservable(id)
       return {
         sessionId: id,
@@ -467,6 +478,7 @@ function createHarness(options = {}) {
     moduleExports,
     registrations,
     forkCalls,
+    forkRequests,
     promptCalls,
     cancelCalls,
     renameCalls,
@@ -474,6 +486,7 @@ function createHarness(options = {}) {
     openCalls,
     uploadCalls,
     retainSources,
+    retainOptionsSeen,
     readAttachmentCalls,
     get retainCount() {
       return retainCount
@@ -486,6 +499,15 @@ function createHarness(options = {}) {
     },
     set promptDelayMs(value) {
       promptDelayMs = value
+    },
+    get forkDelayMs() {
+      return forkDelayMs
+    },
+    set forkDelayMs(value) {
+      forkDelayMs = value
+    },
+    set forkFailNext(value) {
+      forkFailNext = value === true
     },
     q: selector => doc.querySelector(selector),
     qa: selector => Array.from(doc.querySelectorAll(selector)),
@@ -1163,11 +1185,28 @@ async function scenarioEmbed() {
     return h('div', { className: 'fake-provider' }, props.children)
   }
   const slotNames = []
-  function renderSlot(name) {
+  const slotArgs = []
+  const factoryCalls = []
+  function renderSlot(name, args) {
     slotNames.push(name)
+    slotArgs.push({ name, args })
+    /* Drive the whole embed chain: the surface hands us the registered
+       session-scoped child, which in turn asks the host for the official
+       conversation.content factory. */
+    if (name === 'parallel.chat.conversation') {
+      const item = env.registrations.find(row => row.definition.id === 'parallel-chat.conversation')
+      return item ? h(item.Component, { sessionId: 'child-1', renderFactorySlot }) : null
+    }
+    if (name === 'conversation.session') {
+      return h('div', { className: 'fake-session-slot', 'data-view': String(args && args.view) })
+    }
     return h('div', { className: 'fake-slot' }, name)
   }
-  function renderFactorySlot(name) {
+  function renderFactorySlot(name, input, seats) {
+    factoryCalls.push({ name, input, seats })
+    if (name === 'conversation.content' && seats && seats.slots && seats.slots.views) {
+      return h(seats.slots.views, { renderSlot })
+    }
     return h('span', { className: 'fake-factory' }, name)
   }
 
@@ -1176,9 +1215,22 @@ async function scenarioEmbed() {
 
   const floatWin = env.windowEl('child-1')
   ok('19.2 the official embed replaces the compact body', Boolean(floatWin.querySelector('.pc-embed')) && !floatWin.querySelector('.pc-message-list'))
-  ok('19.3 SessionProvider wraps the embedded conversation', providerProps.length === 1 && Boolean(providerProps[0]))
-  ok('19.4 the session-scoped child slot is the one rendered', slotNames.length === 1 && slotNames[0] === 'parallel.chat.conversation')
-  ok('19.5 the embedded slot renders through the host renderSlot', Boolean(floatWin.querySelector('.fake-slot')))
+  ok('19.3 SessionProvider wraps the embedded conversation', providerProps.length >= 1 && Boolean(providerProps[0]))
+  ok('19.4 the session-scoped child slot is the one rendered', slotNames.length >= 1 && slotNames[0] === 'parallel.chat.conversation')
+  ok('19.5 the embedded slot renders through the host renderSlot', Boolean(floatWin.querySelector('.pc-embed .fake-provider')))
+  ok('19.6 the official conversation.content factory is asked for the embedded variant',
+    factoryCalls.length === 1 && factoryCalls[0].name === 'conversation.content'
+      && factoryCalls[0].input.variant === 'embedded' && typeof factoryCalls[0].input.onWorkspaceSelected === 'function')
+  ok('19.7 the host Chat View is pinned through the conversation.session slot',
+    slotNames.length === 2 && slotNames[1] === 'conversation.session' && slotArgs[1].args && slotArgs[1].args.view === 'chat'
+      && Boolean(floatWin.querySelector('.fake-session-slot')))
+  /* DSH 0.3 dropped blank children from the session list; ours must be created as a
+     "side" conversation so the lineage is recorded natively and stays out of the list. */
+  ok('19.8 the fork is created as a side conversation', env.forkRequests.length === 1
+    && env.forkRequests[0].sessionId === 'parent-1' && env.forkRequests[0].origin === 'side')
+  ok('19.9 retained references request the conversation facet',
+    env.retainOptionsSeen.some(options => options && options.facets && options.facets.conversation === true
+      && options.source === 'controllerOperation'))
   await env.dispose()
 }
 
@@ -1468,8 +1520,49 @@ async function scenarioIntake() {
   await env.dispose()
 }
 
+async function scenarioInstantOpen() {
+  const env = createHarness({ sessionId: 'parent-1' })
+  await env.mount()
+  /* The main conversation's chat target is live while the user sits in it. */
+  env.setHistory('parent-1', HISTORY, null)
+  const createButton = env.q(`[title="${TEXT.entryCreate}"]`)
+  const retainedBefore = env.retainCount
+
+  /* A slow host fork: the window must show up in the same frame as the click. */
+  env.forkDelayMs = 50
+  await env.click(createButton)
+  const pendingEl = env.q('.pc-window')
+  const pendingId = pendingEl ? pendingEl.getAttribute('data-parallel-chat-window') : ''
+  ok('23.1 a window is already open while the host fork is in flight', Boolean(pendingEl) && pendingId.startsWith('pc-pending:'), pendingId)
+  ok('23.2 the placeholder window previews the parent transcript', env.windowText(pendingId).includes('parent answer'), env.windowText(pendingId).slice(0, 200))
+  ok('23.3 the placeholder shows the preparing note', Boolean(pendingEl && pendingEl.querySelector('.pc-pending-note')), pendingEl ? pendingEl.innerHTML.slice(0, 300) : 'no window')
+  eq('23.4 no child window exists before the fork resolves', env.windowEl('child-1'), null)
+  eq('23.5 placeholder never asks DSH to retain it', env.retainCount, retainedBefore)
+  ok('23.6 placeholder never writes itself to localStorage', !env.storage().includes('pc-pending:'), env.storage().slice(0, 200))
+
+  await new Promise(done => setTimeout(done, 90))
+  await env.flush(4)
+  ok('23.7 the real child window replaces the placeholder', Boolean(env.windowEl('child-1')) && !env.q('.pc-window[data-parallel-chat-window^="pc-pending:"]'))
+  contains('23.8 the real window still shows the inherited transcript', env.windowText('child-1'), 'parent answer')
+  eq('23.9 only the real child remains in the workbench', env.state().children.map(child => child.id), ['child-1'])
+  eq('23.10 only one fork was requested', env.forkCalls, ['parent-1'])
+  eq('23.11 the child kept its parent link through the swap', env.state().children[0].parentId, 'parent-1')
+
+  /* A failed fork removes the placeholder instead of leaving a dead window. */
+  env.forkDelayMs = 0
+  env.forkFailNext = true
+  await env.click(createButton)
+  await env.flush(4)
+  eq('23.12 a failed fork leaves no placeholder window behind', env.q('.pc-window[data-parallel-chat-window^="pc-pending:"]'), null)
+  eq('23.13 a failed fork adds no child', env.state().children.map(child => child.id), ['child-1'])
+  ok('23.14 the failure surfaces as a notice', Boolean(env.q('.pc-toast')), '')
+
+  await env.dispose()
+}
+
 const scenarios = [
   ['workbench', scenarioWorkbench],
+  ['instant-open', scenarioInstantOpen],
   ['restore', scenarioRestore],
   ['teardown', scenarioTeardown],
   ['archive-retry', scenarioArchiveRetry],

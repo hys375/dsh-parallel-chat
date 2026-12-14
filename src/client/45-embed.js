@@ -4,7 +4,14 @@ const PC_EMBED_SLOT = 'parallel.chat.conversation'
 /** Views local for the embedded Conversation: just the stocked per-session body. */
 function PcEmbeddedViews(props) {
   if (!props || typeof props.renderSlot !== 'function') return null
-  return h(React.Fragment, null, props.renderSlot('conversation.session', {}))
+  /* DSH 0.3 pins the embedded occurrence to the Chat View explicitly (owner `view` prop);
+     without it the view falls back to a ledger the embedded session may not have populated. */
+  return h(React.Fragment, null, props.renderSlot('conversation.session', { view: 'chat' }))
+}
+
+/** Workspace pick from the embedded Hero: hand it to the host when exposed, else settle quietly. */
+function pcNoWorkspacePick() {
+  return Promise.resolve()
 }
 
 /** Phase/hero derivation mirroring the official Conversation host, defensively. */
@@ -35,9 +42,10 @@ function PcEmbeddedBody(props) {
     : undefined
   const phase = pcEmbeddedPhase(session, conversation, summaryBlank)
   const hero = phase === 'hero'
+  const onWorkspaceSelected = typeof props.openWorkspace === 'function' ? props.openWorkspace : pcNoWorkspacePick
   return props.renderFactorySlot(
     'conversation.content',
-    { variant: 'embedded', phase, hero },
+    { variant: 'embedded', phase, hero, onWorkspaceSelected },
     { slots: { views: PcEmbeddedViews } },
   )
 }

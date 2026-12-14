@@ -16,6 +16,19 @@ window.__ModuleLoader__.load({
 const PC_STORAGE_KEY = 'dsh-parallel-chat:state:v1'
 const PC_MAX_CHILDREN = 40
 
+/** Optimistic child ids: in memory only, until the host fork RPC returns a real session id. */
+const PC_PENDING_PREFIX = 'pc-pending:'
+let pcPendingSeq = 0
+
+function pcIsPendingId(id) {
+  return String(id || '').startsWith(PC_PENDING_PREFIX)
+}
+
+function pcNewPendingId() {
+  pcPendingSeq += 1
+  return PC_PENDING_PREFIX + pcPendingSeq + '-' + Date.now()
+}
+
 function pcEmptyState() {
   return {
     /** Registered parallel conversations: { id, parentId, title, createdAt }. */
@@ -114,13 +127,20 @@ function pcSetPending(sessionId, list) {
 function pcPersist() {
   if (typeof window === 'undefined' || !window.localStorage) return
   try {
+    /* Optimistic children are transient: a reload mid-fork must not resurrect them. */
+    const children = pcState.children.filter(child => !pcIsPendingId(child.id) && child.pending !== true)
+    const windows = {}
+    for (const child of children) {
+      if (pcState.windows[child.id]) windows[child.id] = pcState.windows[child.id]
+    }
+    const order = pcState.order.filter(id => Boolean(windows[id]))
     const payload = {
       version: 1,
-      children: pcState.children,
-      windows: pcState.windows,
-      order: pcState.order,
-      hidden: Object.keys(pcState.hidden || {}),
-      dockActiveId: pcState.dockActiveId || null,
+      children,
+      windows,
+      order,
+      hidden: Object.keys(pcState.hidden || {}).filter(id => Boolean(windows[id])),
+      dockActiveId: windows[pcState.dockActiveId] ? pcState.dockActiveId : null,
       panelOpen: pcState.panelOpen,
       layout: pcState.layout,
     }
@@ -187,6 +207,7 @@ function pcRestore() {
   const children = []
   for (const item of Array.isArray(data.children) ? data.children : []) {
     if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue
+    if (pcIsPendingId(item.id) || item.pending === true) continue
     seen.add(item.id)
     children.push({
       id: item.id,
@@ -269,6 +290,7 @@ function pcAddChild(input) {
     autoTitle: input.autoTitle !== false,
     inheritUsers: typeof input.inheritUsers === 'number' ? input.inheritUsers : 0,
     createdAt: typeof input.createdAt === 'number' ? input.createdAt : Date.now(),
+    pending: input.pending === true,
   }
   const windows = { ...pcState.windows }
   windows[child.id] = { ...pcDefaultWindow(pcState.children.length), z: pcState.z + 1 }
@@ -297,6 +319,39 @@ function pcRemoveChild(id) {
     hidden,
     dockActiveId: pcState.dockActiveId === id ? null : pcState.dockActiveId,
   })
+}
+
+/**
+ * Swap an optimistic pending window for the real session id returned by the host fork.
+ * Everything the user already did to the window (position, dock, focus order) carries over.
+ */
+function pcReplaceChildId(oldId, newId) {
+  const oldKey = String(oldId || '')
+  const newKey = String(newId || '')
+  if (!oldKey || !newKey || oldKey === newKey) return false
+  if (!pcState.children.some(child => child.id === oldKey)) return false
+  const children = pcState.children.map(child =>
+    child.id === oldKey ? { ...child, id: newKey, pending: false, warming: true } : child,
+  )
+  const windows = { ...pcState.windows }
+  if (windows[oldKey]) {
+    windows[newKey] = { ...windows[oldKey] }
+    delete windows[oldKey]
+  }
+  const order = pcState.order.map(id => (id === oldKey ? newKey : id))
+  const pending = { ...pcState.pending }
+  if (pending[oldKey]) {
+    pending[newKey] = pending[oldKey]
+    delete pending[oldKey]
+  }
+  pcSet({
+    children,
+    windows,
+    order,
+    pending,
+    dockActiveId: pcState.dockActiveId === oldKey ? newKey : pcState.dockActiveId,
+  })
+  return true
 }
 
 function pcSetActiveSession(sessionId) {
@@ -551,6 +606,7 @@ const PC_STRINGS = {
     windowPlaceholder: '输入消息…（Enter 发送，Shift+Enter 换行）',
     windowSend: '发送',
     windowEmpty: '还没有消息，输入内容开始对话。',
+    preparing: '正在准备并行对话…',
     windowUnavailable: '会话不可用',
     sessionGone: '这个会话已不在 DSH 里（可能是上次运行留下的），点「从工作台移除」清掉它。',
     uploadUnavailable: '这个 DSH 版本不支持从插件上传附件',
@@ -642,6 +698,7 @@ const PC_STRINGS = {
     windowPlaceholder: 'Message… (Enter sends, Shift+Enter adds a line)',
     windowSend: 'Send',
     windowEmpty: 'No messages yet. Type below to start.',
+    preparing: 'Preparing the parallel chat…',
     windowUnavailable: 'Session unavailable',
     sessionGone: 'This chat is no longer in DSH (it may be from an earlier run). Remove it from the workbench.',
     uploadUnavailable: 'This DSH version cannot upload attachments from a plugin',
@@ -836,8 +893,11 @@ async function pcRetain(sessionId) {
   const sessions = pcService('sessions')
   if (!sessions) throw new Error(pcText.serviceUnavailable)
   let reference = null
+  /* DSH 0.3 only computes the Conversation (and the `chat` target it backs) for references
+     that retain the owner-declared `conversation` facet; omitting it yields an empty transcript. */
+  const retainOptions = { source: 'controllerOperation', facets: { conversation: true } }
   try {
-    reference = sessions.retain(key, { source: 'controllerOperation' })
+    reference = sessions.retain(key, retainOptions)
   } catch (error) {
     if (pcIsUnknownSession(error)) {
       // The session may just not be listed yet (a fresh fork); refresh once before giving up.
@@ -847,7 +907,7 @@ async function pcRetain(sessionId) {
         /* keep the original failure */
       }
       try {
-        reference = sessions.retain(key, { source: 'controllerOperation' })
+        reference = sessions.retain(key, retainOptions)
       } catch (retryError) {
         const failure = pcIsUnknownSession(retryError)
           ? new Error(`${pcText.windowUnavailable}: ${pcText.sessionGone}`)
@@ -893,15 +953,23 @@ function pcReleaseAll() {
   for (const key of Array.from(pcRuntime.refs.keys())) pcRelease(key)
 }
 
-/** Retain (in the background) every restored child so its window has history. */
+/**
+ * Warm only the windows the user will actually see at startup. Closed chats load on demand
+ * (their window mounting calls pcRetain), so a big workbench no longer pays for every
+ * session's transcript right after a reload.
+ */
 function pcWarmRestoredChildren() {
+  const state = pcGetState()
   const known = pcKnownSessionIds(pcService('sessions'))
-  for (const child of pcGetState().children) {
+  for (const child of state.children) {
+    if (pcIsPendingId(child.id) || child.pending === true) continue
     if (known && !known.has(child.id)) {
       console.warn(`[parallel-chat] restored session ${child.id} is no longer known to DSH`)
       pcUpdateChild(child.id, { stale: true })
       continue
     }
+    const record = state.windows[child.id]
+    if (!record || record.open !== true) continue
     pcRetain(child.id).catch(error => {
       console.error(`[parallel-chat] restored session ${child.id} could not be loaded`, error)
     })
@@ -920,25 +988,37 @@ async function pcCreateParallelChat(sourceSessionId) {
     : pcGetState().activeSessionId
   if (!source) throw new Error(pcText.noSource)
   if (pcGetState().children.length >= PC_MAX_CHILDREN) throw new Error(pcText.tooMany)
-  const childId = String(await sessions.fork({ sessionId: source }))
-  const child = pcAddChild({
-    id: childId,
-    parentId: source,
-    title: pcNextChildName(),
-    autoTitle: true,
-  })
+  const title = pcNextChildName()
+  /* Forking copies the whole transcript on the host: for a big conversation that takes a
+     moment. Open the window right away with a placeholder child that previews the parent
+     (the fork inherits exactly that history), then swap in the real session id. */
+  const pendingId = pcNewPendingId()
+  pcAddChild({ id: pendingId, parentId: source, title, autoTitle: true, pending: true })
+  pcOpenWindow(pendingId)
+  let childId = ''
+  try {
+    /* DSH 0.3 records the child as a side conversation of the source: it stays out of the
+       main session list and its lineage is owned by the host (older hosts ignore the field). */
+    childId = String(await sessions.fork({ sessionId: source, origin: 'side' }))
+  } catch (error) {
+    pcRemoveChild(pendingId)
+    throw error
+  }
+  const swapped = pcReplaceChildId(pendingId, childId)
+  if (!swapped) {
+    // The placeholder was removed while the fork was in flight: keep the chat, just closed.
+    pcAddChild({ id: childId, parentId: source, title, autoTitle: true })
+    pcCloseWindow(childId)
+  }
   // Children stay out of the DSH session list until "open in main view" asks for them.
   pcHideChild(childId)
-  if (child.title) {
-    pcRenameSession(childId, child.title, { autoTitle: true }).catch(error => {
-      console.error('[parallel-chat] naming the new child failed', error)
-    })
-  }
-  pcOpenWindow(childId)
+  pcRenameSession(childId, title, { autoTitle: true }).catch(error => {
+    console.error('[parallel-chat] naming the new child failed', error)
+  })
   pcRetain(childId).catch(error => {
     console.error('[parallel-chat] new child session could not be loaded', error)
   })
-  return child
+  return pcFindChild(childId)
 }
 
 const PC_HIDE_STYLE_ID = 'dsh-parallel-chat-hide'
@@ -1002,9 +1082,12 @@ function pcTitleFromPrompt(text) {
  * the first snapshot records how many user turns arrived with the fork, and only a
  * later user message may name the child.
  */
-function pcMaybeAutoTitle(sessionId, messages) {
+function pcMaybeAutoTitle(sessionId, messages, ready) {
   const child = pcFindChild(String(sessionId))
   if (!child || child.autoTitle !== true) return
+  /* DSH 0.3 reports an empty transcript until the retained conversation has loaded; seeding
+     from that transient empty list would later let an inherited user turn rename the child. */
+  if (ready === false) return
   const list = Array.isArray(messages) ? messages : []
   const users = list.filter(message => message && message.role === 'user')
   if (typeof child.seedUsers !== 'number') {
@@ -1247,6 +1330,8 @@ function pcUseBinding(sessionId) {
   const [state, setState] = React.useState(snapshotOf)
   React.useEffect(() => {
     let cancelled = false
+    /* Optimistic placeholder ids are not sessions yet: never ask DSH to retain them. */
+    if (pcIsPendingId(key)) return () => { cancelled = true }
     const current = pcRetainedEntry(key)
     if (current && (current.binding || current.error)) {
       setState({ binding: current.binding, error: current.error, loading: false })
@@ -2246,7 +2331,14 @@ const PC_EMBED_SLOT = 'parallel.chat.conversation'
 /** Views local for the embedded Conversation: just the stocked per-session body. */
 function PcEmbeddedViews(props) {
   if (!props || typeof props.renderSlot !== 'function') return null
-  return h(React.Fragment, null, props.renderSlot('conversation.session', {}))
+  /* DSH 0.3 pins the embedded occurrence to the Chat View explicitly (owner `view` prop);
+     without it the view falls back to a ledger the embedded session may not have populated. */
+  return h(React.Fragment, null, props.renderSlot('conversation.session', { view: 'chat' }))
+}
+
+/** Workspace pick from the embedded Hero: hand it to the host when exposed, else settle quietly. */
+function pcNoWorkspacePick() {
+  return Promise.resolve()
 }
 
 /** Phase/hero derivation mirroring the official Conversation host, defensively. */
@@ -2277,9 +2369,10 @@ function PcEmbeddedBody(props) {
     : undefined
   const phase = pcEmbeddedPhase(session, conversation, summaryBlank)
   const hero = phase === 'hero'
+  const onWorkspaceSelected = typeof props.openWorkspace === 'function' ? props.openWorkspace : pcNoWorkspacePick
   return props.renderFactorySlot(
     'conversation.content',
-    { variant: 'embedded', phase, hero },
+    { variant: 'embedded', phase, hero, onWorkspaceSelected },
     { slots: { views: PcEmbeddedViews } },
   )
 }
@@ -2999,6 +3092,35 @@ function PcMessageList(props) {
   )
 }
 
+/**
+ * Shown while the host is still forking (or the fresh child is still loading its transcript).
+ * The parent's own chat target is already in memory, so this appears in the same frame as
+ * the click; the fork inherits exactly this history.
+ */
+function PcPendingBody(props) {
+  const sourceId = String(props.sourceId || '')
+  const chat = pcUseChat(sourceId)
+  const view = React.useMemo(() => pcMessagesFromChat(chat), [chat])
+  const recent = React.useMemo(() => view.messages.slice(-12), [view])
+  return h(
+    'div',
+    { className: 'pc-pending', role: 'status', 'aria-live': 'polite' },
+    h(
+      'div',
+      { className: 'pc-pending-note' },
+      h('span', { className: 'pc-pending-dots', 'aria-hidden': 'true' }, h('span', null), h('span', null), h('span', null)),
+      h('span', { className: 'pc-pending-label' }, pcText.preparing),
+    ),
+    recent.length
+      ? h(
+          'div',
+          { className: 'pc-pending-transcript', 'aria-hidden': 'true' },
+          h(PcMessageList, { messages: recent, sessionId: sourceId }),
+        )
+      : null,
+  )
+}
+
 function PcComposer(props) {
   const sessionId = props.sessionId
   const [draft, setDraft] = React.useState('')
@@ -3150,7 +3272,9 @@ function PcFloatingWindow(props) {
   const activeInPane = !docked || activeDockId === id
   const [dockRect, setDockRect] = React.useState(null)
   const embed = props.embed || null
-  const embeddable = pcEmbedAvailable(embed) && !bindingState.error && Boolean(pcSessionReference(id))
+  /* An optimistic pending id has no DSH session behind it yet (the fork RPC is in flight). */
+  const pendingChild = pcIsPendingId(id) || Boolean(child && child.pending === true)
+  const embeddable = pcEmbedAvailable(embed) && !bindingState.error && !pendingChild && Boolean(pcSessionReference(id))
 
   /* Docking measures the conversation pane, so the sidebar collapse and resizes follow. */
   React.useLayoutEffect(() => {
@@ -3207,9 +3331,24 @@ function PcFloatingWindow(props) {
   const streaming = messageState.streaming
   const agentError = session.lastAgentError
 
+  const transcriptReady = session.openState === 'open' && (messages.length > 0 || session.blank === true)
+  /* A freshly forked child shows the parent's transcript preview until its own copy is
+     readable, so the hand-off from the placeholder window has no empty flash. */
+  const warming = !pendingChild && child.warming === true && !transcriptReady && !bindingState.error
+  const showPending = pendingChild || warming
+  const warmingFlag = child.warming === true
   React.useEffect(() => {
-    pcMaybeAutoTitle(id, messages)
-  }, [messages])
+    if (!warmingFlag) return undefined
+    if (transcriptReady) {
+      pcUpdateChild(id, { warming: false })
+      return undefined
+    }
+    const timer = setTimeout(() => pcUpdateChild(id, { warming: false }), 8000)
+    return () => clearTimeout(timer)
+  }, [id, warmingFlag, transcriptReady])
+  React.useEffect(() => {
+    pcMaybeAutoTitle(id, messages, transcriptReady)
+  }, [messages, transcriptReady])
 
   function handlePointerDown(event) {
     if (docked) return
@@ -3432,10 +3571,12 @@ function PcFloatingWindow(props) {
         running
           ? h(PcIconButton, { icon: 'stop', label: pcText.actionStop, tone: 'danger', onClick: handleStop })
           : null,
-        child.parentId
+        !pendingChild && child.parentId
           ? h(PcIconButton, { icon: 'back', label: pcText.actionBackToParent, onClick: handleBackToParent })
           : null,
-        h(PcIconButton, { icon: 'external', label: pcText.actionExpand, onClick: handleExpand }),
+        !pendingChild
+          ? h(PcIconButton, { icon: 'external', label: pcText.actionExpand, onClick: handleExpand })
+          : null,
         h(PcIconButton, {
           icon: docked ? 'windowed' : 'maximize',
           label: docked ? pcText.actionUndock : pcText.actionDock,
@@ -3486,7 +3627,7 @@ function PcFloatingWindow(props) {
               ? h('p', { className: 'pc-error-line' }, `${pcText.statusError}: ${pcErrorMessage(agentError)}`)
               : null,
             actionError ? h('p', { className: 'pc-error-line' }, actionError) : null,
-            embeddable
+            embeddable && !showPending
               ? h(
                   'div',
                   { className: 'pc-embed' },
@@ -3496,7 +3637,9 @@ function PcFloatingWindow(props) {
                     embed.renderSlot(PC_EMBED_SLOT, {}),
                   ),
                 )
-              : h(
+              : showPending
+                ? h(PcPendingBody, { sourceId: child.parentId })
+                : h(
                   React.Fragment,
                   null,
                   h(PcMessageList, {
@@ -3620,9 +3763,10 @@ function PcPanelItem(props) {
     return () => window.removeEventListener('click', close)
   }, [menu])
 
+  const transcriptReady = session.openState === 'open' && (messageState.messages.length > 0 || session.blank === true)
   React.useEffect(() => {
-    pcMaybeAutoTitle(child.id, messageState.messages)
-  }, [messageState.messages])
+    pcMaybeAutoTitle(child.id, messageState.messages, transcriptReady)
+  }, [messageState.messages, transcriptReady])
 
   const label = pcSessionLabel(child)
   const parentLabel = pcParentLabel(child)
@@ -5651,6 +5795,68 @@ button.pc-panel-item-title:hover {
 .pc-window.is-docked.is-hidden-tab .pc-window-body {
   content-visibility: auto;
   contain-intrinsic-size: 480px 320px;
+}
+
+/* Optimistic pending window: shown in the same frame as the click, while the host forks. */
+.pc-pending {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pc-pending-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  border-bottom: 1px solid var(--dsw-alias-border-tertiary);
+  flex: none;
+}
+
+.pc-pending-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pc-pending-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pc-pending-pulse 1.1s ease-in-out infinite;
+}
+
+.pc-pending-dots span:nth-child(2) {
+  animation-delay: .18s;
+}
+
+.pc-pending-dots span:nth-child(3) {
+  animation-delay: .36s;
+}
+
+@keyframes pc-pending-pulse {
+  0%, 80%, 100% {
+    opacity: .25;
+    transform: scale(.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pc-pending-transcript {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  opacity: .72;
 }
 `
 

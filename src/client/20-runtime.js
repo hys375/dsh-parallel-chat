@@ -110,8 +110,11 @@ async function pcRetain(sessionId) {
   const sessions = pcService('sessions')
   if (!sessions) throw new Error(pcText.serviceUnavailable)
   let reference = null
+  /* DSH 0.3 only computes the Conversation (and the `chat` target it backs) for references
+     that retain the owner-declared `conversation` facet; omitting it yields an empty transcript. */
+  const retainOptions = { source: 'controllerOperation', facets: { conversation: true } }
   try {
-    reference = sessions.retain(key, { source: 'controllerOperation' })
+    reference = sessions.retain(key, retainOptions)
   } catch (error) {
     if (pcIsUnknownSession(error)) {
       // The session may just not be listed yet (a fresh fork); refresh once before giving up.
@@ -121,7 +124,7 @@ async function pcRetain(sessionId) {
         /* keep the original failure */
       }
       try {
-        reference = sessions.retain(key, { source: 'controllerOperation' })
+        reference = sessions.retain(key, retainOptions)
       } catch (retryError) {
         const failure = pcIsUnknownSession(retryError)
           ? new Error(`${pcText.windowUnavailable}: ${pcText.sessionGone}`)
@@ -167,15 +170,23 @@ function pcReleaseAll() {
   for (const key of Array.from(pcRuntime.refs.keys())) pcRelease(key)
 }
 
-/** Retain (in the background) every restored child so its window has history. */
+/**
+ * Warm only the windows the user will actually see at startup. Closed chats load on demand
+ * (their window mounting calls pcRetain), so a big workbench no longer pays for every
+ * session's transcript right after a reload.
+ */
 function pcWarmRestoredChildren() {
+  const state = pcGetState()
   const known = pcKnownSessionIds(pcService('sessions'))
-  for (const child of pcGetState().children) {
+  for (const child of state.children) {
+    if (pcIsPendingId(child.id) || child.pending === true) continue
     if (known && !known.has(child.id)) {
       console.warn(`[parallel-chat] restored session ${child.id} is no longer known to DSH`)
       pcUpdateChild(child.id, { stale: true })
       continue
     }
+    const record = state.windows[child.id]
+    if (!record || record.open !== true) continue
     pcRetain(child.id).catch(error => {
       console.error(`[parallel-chat] restored session ${child.id} could not be loaded`, error)
     })
@@ -194,25 +205,37 @@ async function pcCreateParallelChat(sourceSessionId) {
     : pcGetState().activeSessionId
   if (!source) throw new Error(pcText.noSource)
   if (pcGetState().children.length >= PC_MAX_CHILDREN) throw new Error(pcText.tooMany)
-  const childId = String(await sessions.fork({ sessionId: source }))
-  const child = pcAddChild({
-    id: childId,
-    parentId: source,
-    title: pcNextChildName(),
-    autoTitle: true,
-  })
+  const title = pcNextChildName()
+  /* Forking copies the whole transcript on the host: for a big conversation that takes a
+     moment. Open the window right away with a placeholder child that previews the parent
+     (the fork inherits exactly that history), then swap in the real session id. */
+  const pendingId = pcNewPendingId()
+  pcAddChild({ id: pendingId, parentId: source, title, autoTitle: true, pending: true })
+  pcOpenWindow(pendingId)
+  let childId = ''
+  try {
+    /* DSH 0.3 records the child as a side conversation of the source: it stays out of the
+       main session list and its lineage is owned by the host (older hosts ignore the field). */
+    childId = String(await sessions.fork({ sessionId: source, origin: 'side' }))
+  } catch (error) {
+    pcRemoveChild(pendingId)
+    throw error
+  }
+  const swapped = pcReplaceChildId(pendingId, childId)
+  if (!swapped) {
+    // The placeholder was removed while the fork was in flight: keep the chat, just closed.
+    pcAddChild({ id: childId, parentId: source, title, autoTitle: true })
+    pcCloseWindow(childId)
+  }
   // Children stay out of the DSH session list until "open in main view" asks for them.
   pcHideChild(childId)
-  if (child.title) {
-    pcRenameSession(childId, child.title, { autoTitle: true }).catch(error => {
-      console.error('[parallel-chat] naming the new child failed', error)
-    })
-  }
-  pcOpenWindow(childId)
+  pcRenameSession(childId, title, { autoTitle: true }).catch(error => {
+    console.error('[parallel-chat] naming the new child failed', error)
+  })
   pcRetain(childId).catch(error => {
     console.error('[parallel-chat] new child session could not be loaded', error)
   })
-  return child
+  return pcFindChild(childId)
 }
 
 const PC_HIDE_STYLE_ID = 'dsh-parallel-chat-hide'
@@ -276,9 +299,12 @@ function pcTitleFromPrompt(text) {
  * the first snapshot records how many user turns arrived with the fork, and only a
  * later user message may name the child.
  */
-function pcMaybeAutoTitle(sessionId, messages) {
+function pcMaybeAutoTitle(sessionId, messages, ready) {
   const child = pcFindChild(String(sessionId))
   if (!child || child.autoTitle !== true) return
+  /* DSH 0.3 reports an empty transcript until the retained conversation has loaded; seeding
+     from that transient empty list would later let an inherited user turn rename the child. */
+  if (ready === false) return
   const list = Array.isArray(messages) ? messages : []
   const users = list.filter(message => message && message.role === 'user')
   if (typeof child.seedUsers !== 'number') {
